@@ -1,26 +1,34 @@
 package u4.tapproyecto2026.service;
 
-import com.itextpdf.kernel.pdf.*;
-import com.itextpdf.layout.*;
-import com.itextpdf.layout.element.*;
-import com.itextpdf.layout.properties.*;
+import com.itextpdf.kernel.pdf.PdfDocument;
+import com.itextpdf.kernel.pdf.PdfWriter;
+import com.itextpdf.layout.Document;
+import com.itextpdf.layout.element.Paragraph;
+import com.itextpdf.layout.element.Table;
+import com.itextpdf.layout.properties.TextAlignment;
+import com.itextpdf.layout.properties.UnitValue;
 import u4.tapproyecto2026.model.Producto;
 import u4.tapproyecto2026.model.VentaTabla;
 
+import java.io.IOException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 public class PdfService {
 
-    public void generarReporteProductos(List<Producto> productos) {
+    private static final DateTimeFormatter FILE_DATE_FORMAT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss");
+    private static final DateTimeFormatter DISPLAY_DATETIME_FORMAT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
+    public String generarReporteProductos(List<Producto> productos) throws IOException {
         String destino = generarNombreArchivo("Reporte_Productos");
 
-        try {
-            PdfWriter writer = new PdfWriter(destino);
-            PdfDocument pdf = new PdfDocument(writer);
-            Document doc = new Document(pdf);
+        try (PdfWriter writer = new PdfWriter(destino);
+             PdfDocument pdf = new PdfDocument(writer);
+             Document doc = new Document(pdf)) {
 
             doc.add(new Paragraph("Reporte de Inventario")
                     .setBold().setFontSize(18));
@@ -39,55 +47,51 @@ public class PdfService {
 
             for (Producto p : productos) {
                 tabla.addCell(String.valueOf(p.getId()));
-                tabla.addCell(p.getNombre());
-                tabla.addCell(p.getCategoria());
+                tabla.addCell(safeText(p.getNombre()));
+                tabla.addCell(safeText(p.getCategoria()));
                 tabla.addCell("$" + p.getPrecio());
                 tabla.addCell(String.valueOf(p.getStock()));
             }
 
             doc.add(tabla);
-            doc.close();
-
-        } catch (Exception e) {
-            e.printStackTrace();
         }
+
+        return destino;
     }
 
-    public void generarReporteVentas(List<VentaTabla> ventas) {
-
+    public String generarReporteVentas(List<VentaTabla> ventas) throws IOException {
         String destino = generarNombreArchivo("Reporte_Ventas");
 
-        try {
-            PdfWriter writer = new PdfWriter(destino);
-            PdfDocument pdf = new PdfDocument(writer);
-            Document doc = new Document(pdf);
+        try (PdfWriter writer = new PdfWriter(destino);
+             PdfDocument pdf = new PdfDocument(writer);
+             Document doc = new Document(pdf)) {
 
             doc.add(new Paragraph("Reporte de Ventas")
                     .setBold().setFontSize(18)
                     .setTextAlignment(TextAlignment.CENTER));
 
-            doc.add(new Paragraph("Fecha: " + LocalDateTime.now()));
+            doc.add(new Paragraph("Fecha: " + LocalDateTime.now().format(DISPLAY_DATETIME_FORMAT)));
             doc.add(new Paragraph("\n"));
 
-            float[] cols = {50f, 150f, 70f, 80f, 80f, 100f};
-            Table tabla = new Table(cols);
+            Table tabla = new Table(UnitValue.createPercentArray(new float[]{10, 28, 12, 15, 15, 20}))
+                    .useAllAvailableWidth();
 
-            tabla.addCell("ID");
-            tabla.addCell("Producto");
-            tabla.addCell("Cantidad");
-            tabla.addCell("Precio");
-            tabla.addCell("Subtotal");
-            tabla.addCell("Fecha");
+            tabla.addHeaderCell("ID");
+            tabla.addHeaderCell("Producto");
+            tabla.addHeaderCell("Cantidad");
+            tabla.addHeaderCell("Precio");
+            tabla.addHeaderCell("Subtotal");
+            tabla.addHeaderCell("Fecha");
 
             double total = 0;
 
             for (VentaTabla v : ventas) {
                 tabla.addCell(String.valueOf(v.getIdVenta()));
-                tabla.addCell(v.getNombreProducto());
+                tabla.addCell(safeText(v.getNombreProducto()));
                 tabla.addCell(String.valueOf(v.getCantidad()));
                 tabla.addCell("$" + v.getPrecioUnitario());
                 tabla.addCell("$" + v.getSubtotal());
-                tabla.addCell(v.getFecha());
+                tabla.addCell(safeText(v.getFecha()));
 
                 total += v.getSubtotal();
             }
@@ -97,21 +101,16 @@ public class PdfService {
             doc.add(new Paragraph("\nTOTAL: $" + total)
                     .setBold()
                     .setTextAlignment(TextAlignment.RIGHT));
-
-            doc.close();
-
-        } catch (Exception e) {
-            e.printStackTrace();
         }
+
+        return destino;
+    }
+
+    private String safeText(String value) {
+        return value != null ? value : "";
     }
 
     private String generarNombreArchivo(String prefijo) {
-
-        java.time.LocalDateTime ahora = java.time.LocalDateTime.now();
-
-        java.time.format.DateTimeFormatter formatter =
-                java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss");
-
-        return prefijo + "_" + ahora.format(formatter) + ".pdf";
+        return prefijo + "_" + LocalDateTime.now().format(FILE_DATE_FORMAT) + ".pdf";
     }
 }

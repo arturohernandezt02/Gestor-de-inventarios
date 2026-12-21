@@ -1,41 +1,32 @@
 package u4.tapproyecto2026;
 
+import javafx.collections.FXCollections;
+import javafx.collections.ObservableList;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
 import javafx.scene.control.*;
 import javafx.scene.control.cell.PropertyValueFactory;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.VBox;
+import javafx.stage.Stage;
+import javafx.util.StringConverter;
 import u4.tapproyecto2026.model.Producto;
 import u4.tapproyecto2026.model.VentaTabla;
 import u4.tapproyecto2026.service.ExcelService;
 import u4.tapproyecto2026.service.PdfService;
 import u4.tapproyecto2026.service.ProductoService;
 import u4.tapproyecto2026.service.VentaService;
-import u4.tapproyecto2026.util.Conexion;
 import u4.tapproyecto2026.util.WindowManager;
 
-import java.sql.*;
+import java.sql.SQLException;
 
 public class VentaController {
 
-    // Clase auxiliar para guardar datos del producto en memoria
-    class DatosProducto {
-        int id;
-        int stock;
-        double precio;
-        DatosProducto(int id, int stock, double precio) {
-            this.id = id;
-            this.stock = stock;
-            this.precio = precio;
-        }
-    }
-
-    // Esta lista guardará los objetos de tipo VentaTabla que se mostrarán en la tabla
-    private javafx.collections.ObservableList<VentaTabla> listaVentas = javafx.collections.FXCollections.observableArrayList();
-
-    private java.sql.Connection conexion;
-    private java.util.Map<String, DatosProducto> mapaProductos = new java.util.HashMap<>();
+    private final ObservableList<VentaTabla> listaVentas = FXCollections.observableArrayList();
+    private final ProductoService productoService = new ProductoService();
+    private final VentaService ventaService = new VentaService();
+    private final PdfService pdfService = new PdfService();
+    private final ExcelService excelService = new ExcelService();
 
     @FXML
     private Menu aboutMenu;
@@ -56,10 +47,10 @@ public class VentaController {
     private MenuItem exportPdfMenuItem;
 
     @FXML
-    private ComboBox<String> cbProductos; // Para los nombres de la miel
+    private ComboBox<Producto> cbProductos;
 
     @FXML
-    private TableView<VentaTabla> tablaVentas; // Tu nueva clase de modelo
+    private TableView<VentaTabla> tablaVentas;
 
     @FXML
     private TableColumn<VentaTabla, Integer> idVentasCol;
@@ -125,156 +116,153 @@ public class VentaController {
     @FXML
     void onClickAbout(ActionEvent event) {
         Alert alert = new Alert(Alert.AlertType.INFORMATION);
+        alert.setTitle("Sobre Nosotros");
+        alert.setHeaderText(null);
         alert.setContentText("Sistema de Gestión para Inventario y Ventas de Productos Apícolas");
         alert.showAndWait();
     }
 
     @FXML
     void onClickEliminar(ActionEvent event) {
-
         VentaTabla ventaSeleccionada = tablaVentas.getSelectionModel().getSelectedItem();
 
         if (ventaSeleccionada == null) {
-            mostrarAlerta("Error", "Selecciona una venta primero.");
+            mostrarError("Selecciona una venta primero.");
+            return;
+        }
+
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
+        confirm.setTitle("Confirmar eliminación");
+        confirm.setHeaderText("¿Eliminar venta?");
+        confirm.setContentText("Esta acción restaurará el stock del producto y no se puede deshacer.");
+
+        if (confirm.showAndWait().filter(btn -> btn == ButtonType.OK).isEmpty()) {
             return;
         }
 
         try {
-
             ventaService.eliminarVenta(ventaSeleccionada.getIdVenta());
-
-            // mostrarAlerta("Éxito", "Venta eliminada correctamente.");
-
-            mostrarVentas(); // refrescar tabla
-
+            cargarProductos();
+            mostrarVentas();
+            onClickLimpiar(null);
         } catch (Exception e) {
-            e.printStackTrace();
-            mostrarAlerta("Error", "No se pudo eliminar la venta.");
+            mostrarError("No se pudo eliminar la venta: " + e.getMessage());
         }
     }
-
-    private PdfService pdfService = new PdfService();
 
     @FXML
     void onClickExportarPdf(ActionEvent event) {
         try {
-
-            pdfService.generarReporteVentas(listaVentas);
-
-            mostrarAlerta("Éxito", "El reporte PDF de ventas ha sido generado correctamente");
-
+            String archivo = pdfService.generarReporteVentas(listaVentas);
+            mostrarAlerta("Éxito", "El reporte PDF de ventas ha sido generado correctamente:\n" + archivo);
         } catch (Exception e) {
-            e.printStackTrace();
-            mostrarAlerta("Error", "No se pudo generar el reporte.");
+            mostrarError("No se pudo generar el reporte PDF: " + e.getMessage());
         }
     }
-
-    private ExcelService excelService = new ExcelService();
 
     @FXML
     void onClickExportarExcel(ActionEvent event) {
         try {
-
-            excelService.exportarVentas(listaVentas);
-
-            mostrarAlerta("Éxito", "El reporte Excel de ventas ha sido generado correctamente");
-
+            String archivo = excelService.exportarVentas(listaVentas);
+            mostrarAlerta("Éxito", "El reporte Excel de ventas ha sido generado correctamente:\n" + archivo);
         } catch (Exception e) {
-            e.printStackTrace();
-            mostrarAlerta("Error", "No se pudo generar el reporte.");
+            mostrarError("No se pudo generar el reporte Excel: " + e.getMessage());
         }
     }
 
-    // Método auxiliar para alertas
     private void mostrarAlerta(String titulo, String contenido) {
-        javafx.scene.control.Alert alert = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.INFORMATION);
+        Alert alert = new Alert(Alert.AlertType.INFORMATION);
         alert.setTitle(titulo);
+        alert.setHeaderText(null);
+        alert.setContentText(contenido);
+        alert.showAndWait();
+    }
+
+    private void mostrarError(String contenido) {
+        Alert alert = new Alert(Alert.AlertType.ERROR);
+        alert.setTitle("Error");
+        alert.setHeaderText(null);
         alert.setContentText(contenido);
         alert.showAndWait();
     }
 
     @FXML
     void onClickLimpiar(ActionEvent event) {
-        // 1. Limpiar los campos de entrada
-        idField.clear(); // Aunque es autoincrementable, es bueno asegurar que esté vacío
+        idField.clear();
         cantidadField.clear();
-
-        // 2. Resetear el ComboBox
         cbProductos.getSelectionModel().clearSelection();
 
-        // 3. Restaurar los Labels a su estado inicial
         labelStock.setText("Stock: 0");
         labelPu.setText("Precio Unit.: $0.00");
         labelTotal.setText("TOTAL: $0.00");
 
-        // 4. (Opcional) Poner el foco en el ComboBox para la siguiente venta
         cbProductos.requestFocus();
     }
 
     @FXML
     void onClickRegistrar(ActionEvent event) {
-
-        String productoSeleccionado = cbProductos.getSelectionModel().getSelectedItem();
+        Producto productoSeleccionado = cbProductos.getSelectionModel().getSelectedItem();
         String cantidadTexto = cantidadField.getText();
 
-        if (productoSeleccionado == null || cantidadTexto.isEmpty()) {
-            System.out.println("Por favor, llena todos los campos.");
+        if (productoSeleccionado == null || cantidadTexto == null || cantidadTexto.isBlank()) {
+            mostrarError("Por favor, selecciona un producto e ingresa la cantidad.");
             return;
         }
 
         try {
-            int cantidad = Integer.parseInt(cantidadTexto);
-            DatosProducto datos = mapaProductos.get(productoSeleccionado);
+            int cantidad = Integer.parseInt(cantidadTexto.trim());
 
-            if (cantidad > datos.stock) {
-                System.out.println("No hay suficiente stock.");
+            if (cantidad <= 0) {
+                mostrarError("La cantidad debe ser mayor a cero.");
                 return;
             }
 
-            ventaService.registrarVenta(datos.id, cantidad, datos.precio);
+            if (cantidad > productoSeleccionado.getStock()) {
+                mostrarError("No hay suficiente stock disponible (stock actual: " + productoSeleccionado.getStock() + ").");
+                return;
+            }
 
-            // UI updates
+            ventaService.registrarVenta(productoSeleccionado.getId(), cantidad, productoSeleccionado.getPrecio());
+
             cargarProductos();
             mostrarVentas();
             onClickLimpiar(null);
 
+        } catch (NumberFormatException e) {
+            mostrarError("La cantidad debe ser un número entero válido.");
         } catch (Exception e) {
-            e.printStackTrace();
+            mostrarError("No se pudo registrar la venta: " + e.getMessage());
         }
     }
 
     @FXML
     void onClickSalir(ActionEvent event) {
-        javafx.scene.control.Alert alert = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION);
+        Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
         alert.setTitle("Salir");
         alert.setHeaderText("¿Estás seguro de que deseas salir?");
         alert.setContentText("Cualquier dato no registrado se perderá.");
 
-        if (alert.showAndWait().get() == javafx.scene.control.ButtonType.OK) {
-            javafx.stage.Stage stage = (javafx.stage.Stage) mainPanel.getScene().getWindow();
+        if (alert.showAndWait().filter(btn -> btn == ButtonType.OK).isPresent()) {
+            Stage stage = (Stage) mainPanel.getScene().getWindow();
             stage.close();
         }
     }
 
     @FXML
     private void onClickgotoInventario() {
-
         try {
-
             WindowManager.switchWindow(
                     mainPanel,
                     "vista-view.fxml",
                     "Inventario"
             );
-
         } catch (Exception e) {
-            e.printStackTrace();
+            mostrarError("No se pudo abrir la ventana de inventario: " + e.getMessage());
         }
     }
 
     @FXML
     public void initialize() {
-        // 1. Configurar columnas (usa los nombres de los getters en VentaTabla)
         idVentasCol.setCellValueFactory(new PropertyValueFactory<>("idVenta"));
         productoCol.setCellValueFactory(new PropertyValueFactory<>("nombreProducto"));
         cantidadCol.setCellValueFactory(new PropertyValueFactory<>("cantidad"));
@@ -282,26 +270,31 @@ public class VentaController {
         subTotalCol.setCellValueFactory(new PropertyValueFactory<>("subtotal"));
         fechaCol.setCellValueFactory(new PropertyValueFactory<>("fecha"));
 
-        // 2. Conectar y cargar
-        try {
-            conexion = Conexion.getConnection();
-        } catch (SQLException e) {
-            e.printStackTrace();
-        }
-
+        tablaVentas.setItems(listaVentas);
         tablaVentas.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
+
+        cbProductos.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(Producto p) {
+                return p == null ? "" : p.getNombre();
+            }
+
+            @Override
+            public Producto fromString(String s) {
+                return null;
+            }
+        });
 
         cargarProductos();
         mostrarVentas();
 
         cantidadField.textProperty().addListener((obs, oldVal, newVal) -> {
-            String seleccion = (String) cbProductos.getSelectionModel().getSelectedItem();
+            Producto seleccion = cbProductos.getSelectionModel().getSelectedItem();
             if (seleccion != null) {
                 actualizarLabels(seleccion);
             }
         });
 
-        // 3. Listener para el ComboBox
         cbProductos.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, newVal) -> {
             if (newVal != null) {
                 actualizarLabels(newVal);
@@ -309,36 +302,32 @@ public class VentaController {
         });
     }
 
-    private ProductoService productoService = new ProductoService();
-    private VentaService ventaService = new VentaService();
-
     private void cargarProductos() {
-        cbProductos.getItems().clear();
-        mapaProductos.clear();
-
-        for (Producto p : productoService.listar()) {
-            cbProductos.getItems().add(p.getNombre());
-            mapaProductos.put(p.getNombre(),
-                    new DatosProducto(p.getId(), p.getStock(), p.getPrecio()));
+        try {
+            cbProductos.setItems(FXCollections.observableArrayList(productoService.listar()));
+        } catch (SQLException e) {
+            mostrarError("No se pudieron cargar los productos: " + e.getMessage());
         }
     }
 
-    private void actualizarLabels(String nombreProducto) {
-        DatosProducto datos = mapaProductos.get(nombreProducto);
-        if (datos != null) {
-            labelStock.setText("Stock: " + datos.stock);
-            labelPu.setText(String.format("Precio Unit.: $%.2f", datos.precio));
-
-            // Si ya hay una cantidad escrita, calculamos el total de una vez
-            calcularTotal(datos.precio);
+    private void actualizarLabels(Producto producto) {
+        if (producto != null) {
+            labelStock.setText("Stock: " + producto.getStock());
+            labelPu.setText(String.format("Precio Unit.: $%.2f", producto.getPrecio()));
+            calcularTotal(producto.getPrecio());
         }
     }
 
     private void calcularTotal(double precio) {
         try {
-            if (!cantidadField.getText().isEmpty()) {
-                int cant = Integer.parseInt(cantidadField.getText());
-                labelTotal.setText(String.format("TOTAL: $%.2f", cant * precio));
+            String texto = cantidadField.getText();
+            if (texto != null && !texto.isBlank()) {
+                int cant = Integer.parseInt(texto.trim());
+                if (cant <= 0) {
+                    labelTotal.setText("TOTAL: Inválido");
+                } else {
+                    labelTotal.setText(String.format("TOTAL: $%.2f", cant * precio));
+                }
             } else {
                 labelTotal.setText("TOTAL: $0.00");
             }
@@ -348,7 +337,10 @@ public class VentaController {
     }
 
     private void mostrarVentas() {
-        listaVentas.setAll(ventaService.listarVentas());
-        tablaVentas.setItems(listaVentas);
+        try {
+            listaVentas.setAll(ventaService.listarVentas());
+        } catch (SQLException e) {
+            mostrarError("No se pudieron cargar las ventas: " + e.getMessage());
+        }
     }
 }

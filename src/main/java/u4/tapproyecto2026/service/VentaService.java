@@ -1,131 +1,145 @@
 package u4.tapproyecto2026.service;
 
-import javafx.scene.control.Alert;
-import javafx.scene.control.ButtonType;
+import u4.tapproyecto2026.dao.VentaDAO;
 import u4.tapproyecto2026.model.VentaTabla;
 import u4.tapproyecto2026.util.Conexion;
 
 import java.sql.*;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
 
 public class VentaService {
 
-    public List<VentaTabla> listarVentas() {
-        List<VentaTabla> lista = new ArrayList<>();
+    private final VentaDAO ventaDAO = new VentaDAO();
 
-        String sql = "SELECT dv.id_venta, p.nombre, dv.cantidad, p.precio, dv.subtotal, v.fecha " +
-                "FROM detalle_ventas dv " +
-                "JOIN productos p ON dv.id_producto = p.id_productos " +
-                "JOIN ventas v ON dv.id_venta = v.id_venta " +
-                "ORDER BY v.fecha DESC";
-
-        try (Connection con = Conexion.getConnection();
-             Statement st = con.createStatement();
-             ResultSet rs = st.executeQuery(sql)) {
-
-            while (rs.next()) {
-                lista.add(new VentaTabla(
-                        rs.getInt("id_venta"),
-                        rs.getString("nombre"),
-                        rs.getInt("cantidad"),
-                        rs.getDouble("precio"),
-                        rs.getDouble("subtotal"),
-                        rs.getString("fecha")
-                ));
-            }
-
-        } catch (SQLException e) {
-            e.printStackTrace();
-        }
-
-        return lista;
+    public List<VentaTabla> listarVentas() throws SQLException {
+        return ventaDAO.obtenerVentas();
     }
 
     public void registrarVenta(int idProducto, int cantidad, double precio) throws SQLException {
+        if (idProducto <= 0) {
+            throw new IllegalArgumentException("Selecciona un producto válido.");
+        }
+        if (cantidad <= 0) {
+            throw new IllegalArgumentException("La cantidad debe ser mayor a cero.");
+        }
+        if (!Double.isFinite(precio) || precio < 0) {
+            throw new IllegalArgumentException("El precio no puede ser negativo.");
+        }
 
-        Connection con = null;
-
-        try {
-            con = Conexion.getConnection();
+        try (Connection con = Conexion.getConnection()) {
             con.setAutoCommit(false);
 
-            double total = cantidad * precio;
+            try {
+                // 1. Descontar stock de forma atómica verificando disponibilidad
+                String sqlStock = "UPDATE productos SET stock = stock - ? WHERE id_productos = ? AND stock >= ?";
+                try (PreparedStatement psStock = con.prepareStatement(sqlStock)) {
+                    psStock.setInt(1, cantidad);
+                    psStock.setInt(2, idProducto);
+                    psStock.setInt(3, cantidad);
+                    int updated = psStock.executeUpdate();
+                    if (updated == 0) {
+                        throw new SQLException("Stock insuficiente para realizar la venta.");
+                    }
+                }
 
-            String sqlVenta = "INSERT INTO ventas (total, fecha) VALUES (?, NOW())";
-            PreparedStatement psVenta = con.prepareStatement(sqlVenta, Statement.RETURN_GENERATED_KEYS);
-            psVenta.setDouble(1, total);
-            psVenta.executeUpdate();
+                double total = cantidad * precio;
 
-            ResultSet rs = psVenta.getGeneratedKeys();
-            rs.next();
-            int idVenta = rs.getInt(1);
+                // 2. Insertar cabecera de venta
+                int idVenta;
+                String sqlVenta = "INSERT INTO ventas (total, fecha) VALUES (?, NOW())";
+                try (PreparedStatement psVenta = con.prepareStatement(sqlVenta, Statement.RETURN_GENERATED_KEYS)) {
+                    psVenta.setDouble(1, total);
+                    psVenta.executeUpdate();
 
-            String sqlDetalle = "INSERT INTO detalle_ventas (id_venta, id_producto, cantidad, subtotal) VALUES (?, ?, ?, ?)";
-            PreparedStatement psDetalle = con.prepareStatement(sqlDetalle);
-            psDetalle.setInt(1, idVenta);
-            psDetalle.setInt(2, idProducto);
-            psDetalle.setInt(3, cantidad);
-            psDetalle.setDouble(4, total);
-            psDetalle.executeUpdate();
+                    try (ResultSet rs = psVenta.getGeneratedKeys()) {
+                        if (!rs.next()) {
+                            throw new SQLException("No se pudo obtener el ID de la venta generada.");
+                        }
+                        idVenta = rs.getInt(1);
+                    }
+                }
 
-            String sqlStock = "UPDATE productos SET stock = stock - ? WHERE id_productos = ?";
-            PreparedStatement psStock = con.prepareStatement(sqlStock);
-            psStock.setInt(1, cantidad);
-            psStock.setInt(2, idProducto);
-            psStock.executeUpdate();
+                // 3. Insertar detalle guardando el precio unitario histórico
+                String sqlDetalle = "INSERT INTO detalle_ventas (id_venta, id_producto, cantidad, precio_unitario, subtotal) VALUES (?, ?, ?, ?, ?)";
+                try (PreparedStatement psDetalle = con.prepareStatement(sqlDetalle)) {
+                    psDetalle.setInt(1, idVenta);
+                    psDetalle.setInt(2, idProducto);
+                    psDetalle.setInt(3, cantidad);
+                    psDetalle.setDouble(4, precio);
+                    psDetalle.setDouble(5, total);
+                    psDetalle.executeUpdate();
+                }
 
-            con.commit();
+                con.commit();
 
-        } catch (Exception e) {
-            if (con != null) con.rollback();
-            throw new SQLException("Error al registrar venta", e);
-        } finally {
-            if (con != null) {
-                try {
-                    con.setAutoCommit(true);
-                    con.close();
-                } catch (Exception ignored) {}
+            } catch (Exception e) {
+                con.rollback();
+                if (e instanceof SQLException sqlEx) {
+                    throw sqlEx;
+                }
+                throw new SQLException("Error al registrar la venta.", e);
+            } finally {
+                con.setAutoCommit(true);
             }
         }
     }
 
     public void eliminarVenta(int idVenta) throws SQLException {
+        if (idVenta <= 0) {
+            throw new IllegalArgumentException("Selecciona una venta válida para eliminar.");
+        }
 
-        Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
-        alert.setTitle("Confirmar eliminación");
-        alert.setHeaderText("¿Eliminar venta?");
-        alert.setContentText("Esta acción no se puede deshacer.");
-
-        if (alert.showAndWait().get() == ButtonType.OK) {
-
-            Connection con = Conexion.getConnection();
+        try (Connection con = Conexion.getConnection()) {
+            con.setAutoCommit(false);
 
             try {
+                // 1. Obtener los productos y cantidades vendidos para restaurar el stock
+                List<int[]> detalles = new ArrayList<>();
+                String sqlObtenerDetalle = "SELECT id_producto, cantidad FROM detalle_ventas WHERE id_venta = ?";
+                try (PreparedStatement psSelect = con.prepareStatement(sqlObtenerDetalle)) {
+                    psSelect.setInt(1, idVenta);
+                    try (ResultSet rs = psSelect.executeQuery()) {
+                        while (rs.next()) {
+                            detalles.add(new int[]{rs.getInt("id_producto"), rs.getInt("cantidad")});
+                        }
+                    }
+                }
 
-                con.setAutoCommit(false);
+                // 2. Restaurar stock de cada producto de la venta
+                String sqlRestaurarStock = "UPDATE productos SET stock = stock + ? WHERE id_productos = ?";
+                try (PreparedStatement psStock = con.prepareStatement(sqlRestaurarStock)) {
+                    for (int[] detalle : detalles) {
+                        psStock.setInt(1, detalle[1]);
+                        psStock.setInt(2, detalle[0]);
+                        psStock.executeUpdate();
+                    }
+                }
 
-                // 1. eliminar detalle
+                // 3. Eliminar detalle
                 String sqlDetalle = "DELETE FROM detalle_ventas WHERE id_venta = ?";
-                PreparedStatement ps1 = con.prepareStatement(sqlDetalle);
-                ps1.setInt(1, idVenta);
-                ps1.executeUpdate();
+                try (PreparedStatement ps1 = con.prepareStatement(sqlDetalle)) {
+                    ps1.setInt(1, idVenta);
+                    ps1.executeUpdate();
+                }
 
-                // 2. eliminar venta
+                // 4. Eliminar venta
                 String sqlVenta = "DELETE FROM ventas WHERE id_venta = ?";
-                PreparedStatement ps2 = con.prepareStatement(sqlVenta);
-                ps2.setInt(1, idVenta);
-                ps2.executeUpdate();
+                try (PreparedStatement ps2 = con.prepareStatement(sqlVenta)) {
+                    ps2.setInt(1, idVenta);
+                    ps2.executeUpdate();
+                }
 
                 con.commit();
 
             } catch (Exception e) {
-
                 con.rollback();
-                throw e;
-
+                if (e instanceof SQLException sqlEx) {
+                    throw sqlEx;
+                }
+                throw new SQLException("Error al eliminar la venta.", e);
             } finally {
                 con.setAutoCommit(true);
-                con.close();
             }
         }
     }

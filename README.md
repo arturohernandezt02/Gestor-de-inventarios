@@ -37,6 +37,6 @@ Ventana de Ventas
 
 ## Cómo ejecutar
 
-1. Crear la base de datos usando database.sql
-2. Configurar credenciales
-3. Ejecutar MainApp
+1. Crear la base de datos ejecutando `database.sql` en MySQL
+2. Copiar `src/main/resources/config.properties.example` como `config.properties` (en la raíz del proyecto o en `src/main/resources/`) y colocar tus credenciales de MySQL (o definir las variables de entorno `DB_URL`, `DB_USER` y `DB_PASS`)
+3. Ejecutar `MainApp` (o `mvn clean javafx:run`)

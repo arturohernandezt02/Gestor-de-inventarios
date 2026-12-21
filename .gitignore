@@ -48,3 +48,7 @@ build/
 
 #logos
 logo.jpeg
+
+# Configuración local y credenciales
+config.properties
+.env

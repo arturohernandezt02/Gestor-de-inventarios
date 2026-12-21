@@ -1,0 +1,8 @@
+# Configuración de conexión a MySQL
+# Copia este archivo como "config.properties" en la raíz del proyecto
+# o en src/main/resources/config.properties (ignorado por Git).
+# También puedes usar variables de entorno: DB_URL, DB_USER y DB_PASS.
+
+db.url=jdbc:mysql://localhost:3306/miel
+db.user=root
+db.pass=tu_contrasena_aqui
